@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="DirectXTest/DirectXTest.vcxproj" Id="94eb2375-0fcf-486c-8518-9caf48b2a623" />
+</Solution>

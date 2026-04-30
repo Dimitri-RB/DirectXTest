@@ -3,7 +3,29 @@
 #include <dxgi1_6.h>
 #include <wrl.h>
 #include <d3dcompiler.h>
+#include <cstring>
+#include <cmath>
 #pragma comment(lib, "d3dcompiler.lib")
+
+
+const char* vsCode =
+"struct VSInput { float3 pos : POSITION; float3 col : COLOR; };"
+"struct PSInput { float4 pos : SV_POSITION; float3 col : COLOR; };"
+
+"cbuffer Transform : register(b0) { float4x4 mvp; };"
+
+"PSInput main(VSInput input) {"
+"  PSInput o;"
+"  o.pos = mul(float4(input.pos, 1.0), mvp);"
+"  o.col = input.col;"
+"  return o;"
+"}";
+
+const char* psCode =
+"struct PSInput { float4 pos : SV_POSITION; float3 col : COLOR; };"
+"float4 main(PSInput input) : SV_TARGET {"
+"  return float4(input.col, 1.0);"
+"}";
 
 //includes
 
@@ -13,6 +35,13 @@ ComPtr<ID3D12Device> device;
 ComPtr<ID3D12Resource> vertexBuffer;
 D3D12_VERTEX_BUFFER_VIEW vertexBufferView;
 
+struct TransformData {
+    float m[16];
+};
+
+float posX = 0.0f;
+float posY = 0.0f;
+float rotation = 0.0f;
 struct Vertex {
     float x, y, z;
     float r, g, b;
@@ -45,6 +74,7 @@ void CreateVertexBuffer()
     desc.MipLevels = 1;
     desc.SampleDesc.Count = 1;
     desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    
 
     device->CreateCommittedResource(
         &heapProps,
@@ -64,22 +94,36 @@ void CreateVertexBuffer()
     vertexBufferView.StrideInBytes = sizeof(Vertex);
     vertexBufferView.SizeInBytes = bufferSize;
 }
+ComPtr<ID3D12Resource> constantBuffer;
+UINT8* cbvDataBegin;
 
-const char* vsCode =
-"struct VSInput { float3 pos : POSITION; float3 col : COLOR; };"
-"struct PSInput { float4 pos : SV_POSITION; float3 col : COLOR; };"
-"PSInput main(VSInput input) {"
-"  PSInput o;"
-"  o.pos = float4(input.pos, 1.0);"
-"  o.col = input.col;"
-"  return o;"
-"}";
 
-const char* psCode =
-"struct PSInput { float4 pos : SV_POSITION; float3 col : COLOR; };"
-"float4 main(PSInput input) : SV_TARGET {"
-"  return float4(input.col, 1.0);"
-"}";
+void CreateConstantBuffer()
+{
+   
+    D3D12_HEAP_PROPERTIES heapProps = {};
+    heapProps.Type = D3D12_HEAP_TYPE_UPLOAD;
+
+    D3D12_RESOURCE_DESC desc = {};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    desc.Width = 256; // alinhamento obrigatório
+    desc.Height = 1;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.SampleDesc.Count = 1;
+    desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+    device->CreateCommittedResource(
+        &heapProps,
+        D3D12_HEAP_FLAG_NONE,
+        &desc,
+        D3D12_RESOURCE_STATE_GENERIC_READ,
+        nullptr,
+        IID_PPV_ARGS(&constantBuffer)
+    );
+
+    constantBuffer->Map(0, nullptr, reinterpret_cast<void**>(&cbvDataBegin));
+}
 
 void InitD3D() {
     HRESULT hr = D3D12CreateDevice(
@@ -190,18 +234,25 @@ ComPtr<ID3D12RootSignature> rootSignature;
 
 void CreateRootSignature()
 {
+    // 🔥 parâmetro: Constant Buffer (b0)
+    D3D12_ROOT_PARAMETER param = {};
+    param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+    param.Descriptor.ShaderRegister = 0;
+    param.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+
+    // 🔥 descrição da root signature
     D3D12_ROOT_SIGNATURE_DESC desc = {};
+    desc.NumParameters = 1;
+    desc.pParameters = &param;
     desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
 
     ComPtr<ID3DBlob> signature;
     ComPtr<ID3DBlob> error;
 
-
     D3D12SerializeRootSignature(
         &desc,
         D3D_ROOT_SIGNATURE_VERSION_1,
         &signature,
-       
         &error
     );
 
@@ -260,16 +311,27 @@ void CreatePipeline()
     psoDesc.BlendState = blend;
 
     device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&pipelineState));
+
 }
+
 
 void Render()
 {
+    // 🔥 INPUT
+    if (GetAsyncKeyState(VK_LEFT) & 0x8000)  posX -= 0.01f;
+    if (GetAsyncKeyState(VK_RIGHT) & 0x8000) posX += 0.01f;
+    if (GetAsyncKeyState(VK_UP) & 0x8000)    posY += 0.01f;
+    if (GetAsyncKeyState(VK_DOWN) & 0x8000)  posY -= 0.01f;
+
+    if (GetAsyncKeyState('A') & 0x8000) rotation -= 0.02f;
+    if (GetAsyncKeyState('D') & 0x8000) rotation += 0.02f;
+
     commandAllocator->Reset();
     commandList->Reset(commandAllocator.Get(), nullptr);
 
-
-
     UINT frameIndex = swapChain->GetCurrentBackBufferIndex();
+
+    // 🔥 TRANSITION → RENDER TARGET
     D3D12_RESOURCE_BARRIER barrier = {};
     barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     barrier.Transition.pResource = renderTargets[frameIndex].Get();
@@ -284,30 +346,45 @@ void Render()
 
     float clearColor[] = { 0.2f, 0.8f, 0.2f, 1.0f };
 
+    // # MATRIZ
+    float cosR = std::cos(rotation);
+    float sinR = std::sin(rotation);
+
+    TransformData transform = {
+        cosR, -sinR, 0, 0,
+        sinR,  cosR, 0, 0,
+        0,     0,    1, 0,
+        posX,  posY, 0, 1
+    };
+
+    memcpy(cbvDataBegin, &transform, sizeof(transform));
+
     commandList->OMSetRenderTargets(1, &handle, FALSE, nullptr);
     commandList->ClearRenderTargetView(handle, clearColor, 0, nullptr);
 
-    commandList->SetPipelineState(pipelineState.Get());
-    commandList->SetGraphicsRootSignature(rootSignature.Get());
-
-    commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    commandList->IASetVertexBuffers(0, 1, &vertexBufferView);
-
-    D3D12_VIEWPORT viewport = {};
-    viewport.TopLeftX = 0;
-    viewport.TopLeftY = 0;
-    viewport.Width = 800;
-    viewport.Height = 600;
-    viewport.MinDepth = 0.0f;
-    viewport.MaxDepth = 1.0f;
-
+    // 🔥 VIEWPORT + SCISSOR
+    D3D12_VIEWPORT viewport = { 0, 0, 800, 600, 0.0f, 1.0f };
     D3D12_RECT scissorRect = { 0, 0, 800, 600 };
 
     commandList->RSSetViewports(1, &viewport);
     commandList->RSSetScissorRects(1, &scissorRect);
 
+    // 🔥 PIPELINE
+    commandList->SetPipelineState(pipelineState.Get());
+    commandList->SetGraphicsRootSignature(rootSignature.Get());
+
+    commandList->SetGraphicsRootConstantBufferView(
+        0,
+        constantBuffer->GetGPUVirtualAddress()
+    );
+
+    commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    commandList->IASetVertexBuffers(0, 1, &vertexBufferView);
+
+    // 🔥 DRAW
     commandList->DrawInstanced(6, 1, 0, 0);
 
+    // 🔥 TRANSITION → PRESENT
     barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
     barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
 
@@ -377,7 +454,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow)
     CreateRenderTarget();
     CreateCommandList();
     CreateVertexBuffer(); 
-    CreatePipeline();     
+    CreatePipeline();  
+    CreateConstantBuffer();
 
 
 

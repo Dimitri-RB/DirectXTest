@@ -1,0 +1,75 @@
+﻿#include <windows.h>
+#include <d3d12.h>
+#include <dxgi1_6.h>
+#include <wrl.h>
+
+using namespace Microsoft::WRL;
+
+ComPtr<ID3D12Device> device;
+
+void InitD3D() {
+    D3D12CreateDevice(
+        nullptr,
+        D3D_FEATURE_LEVEL_11_0,
+        IID_PPV_ARGS(&device)
+    );
+}
+
+// ✅ DEFINIÇÃO correta (sem ;)
+LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+{
+    switch (uMsg)
+    {
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    }
+
+// Provide a console-entrypoint shim in case the project is built as a console
+// application (CRT looking for main). Forward to wWinMain.
+int main()
+{
+    return wWinMain(GetModuleHandle(NULL), nullptr, GetCommandLineW(), SW_SHOWDEFAULT);
+}
+    return DefWindowProc(hwnd, uMsg, wParam, lParam);
+}
+
+// Use the Unicode entry point and wide-character Win32 APIs
+int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow)
+{
+    const wchar_t CLASS_NAME[] = L"MinhaJanela";
+
+    WNDCLASSW wc = {};
+    wc.lpfnWndProc = WindowProc;
+    wc.hInstance = hInstance;
+    wc.lpszClassName = CLASS_NAME;
+
+    RegisterClassW(&wc);
+
+    HWND hwnd = CreateWindowExW(
+        0,
+        CLASS_NAME,
+        L"Janela DirectX",
+        WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 800, 600,
+        nullptr,
+        nullptr,
+        hInstance,
+        nullptr
+    );
+
+    ShowWindow(hwnd, nCmdShow);
+
+    // Inicializa DirectX
+    InitD3D();
+
+    MSG msg = {};
+
+    while (GetMessage(&msg, nullptr, 0, 0))
+    {
+        TranslateMessage(&msg);
+        DispatchMessage(&msg); // ❗ importante
+    }
+
+    return 0;
+}

@@ -20,13 +20,19 @@ struct Vertex {
 
 void CreateVertexBuffer()
 {
-    Vertex triangle[] = {
-        {  0.0f,  0.5f, 0.0f, 1.0f, 0.0f, 0.0f },
-        {  0.5f, -0.5f, 0.0f, 0.0f, 1.0f, 0.0f },
-        { -0.5f, -0.5f, 0.0f, 0.0f, 0.0f, 1.0f }
+    Vertex quad[] = {
+        // Triângulo 1
+        { -0.5f,  0.5f, 0.0f, 1,0,0 },
+        {  0.5f,  0.5f, 0.0f, 0,1,0 },
+        { -0.5f, -0.5f, 0.0f, 0,0,1 },
+
+        // Triângulo 2
+        {  0.5f,  0.5f, 0.0f, 0,1,0 },
+        {  0.5f, -0.5f, 0.0f, 1,1,0 },
+        { -0.5f, -0.5f, 0.0f, 1,0,1 }
     };
 
-    const UINT bufferSize = sizeof(triangle);
+    const UINT bufferSize = sizeof(quad);
 
     D3D12_HEAP_PROPERTIES heapProps = {};
     heapProps.Type = D3D12_HEAP_TYPE_UPLOAD;
@@ -51,7 +57,7 @@ void CreateVertexBuffer()
 
     void* pData;
     vertexBuffer->Map(0, nullptr, &pData);
-    memcpy(pData, triangle, bufferSize);
+    memcpy(pData, quad, bufferSize);
     vertexBuffer->Unmap(0, nullptr);
 
     vertexBufferView.BufferLocation = vertexBuffer->GetGPUVirtualAddress();
@@ -300,7 +306,7 @@ void Render()
     commandList->RSSetViewports(1, &viewport);
     commandList->RSSetScissorRects(1, &scissorRect);
 
-    commandList->DrawInstanced(3, 1, 0, 0);
+    commandList->DrawInstanced(6, 1, 0, 0);
 
     barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
     barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;

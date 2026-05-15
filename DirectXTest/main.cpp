@@ -7,60 +7,111 @@
 #include <cmath>
 #pragma comment(lib, "d3dcompiler.lib")
 
+//includes necessários para usar DirectX 12, criar janelas e compilar shaders.
 
-const char* vsCode =
-"struct VSInput { float3 pos : POSITION; float3 col : COLOR; };"
-"struct PSInput { float4 pos : SV_POSITION; float3 col : COLOR; };"
 
-"cbuffer Transform : register(b0) { float4x4 mvp; };"
+const char* shaderCode = R"(
 
-"PSInput main(VSInput input) {"
-"  PSInput o;"
-"  o.pos = mul(float4(input.pos, 1.0), mvp);"
-"  o.col = input.col;"
-"  return o;"
-"}";
+struct VSInput
+{
+    float3 pos : POSITION;
+    float3 normal : NORMAL;
+};
+
+struct PSInput
+{
+    float4 pos : SV_POSITION;
+    float3 normal : NORMAL;
+};
+
+cbuffer LightBuffer : register(b0)
+{
+    float3 lightDir;
+    float padding;
+};
+
+PSInput VSMain(VSInput input)
+{
+    PSInput o;
+    o.pos = float4(input.pos, 1.0);
+    o.normal = input.normal;
+    return o;
+}
+
+float4 PSMain(PSInput input) : SV_TARGET
+{
+    return float4(abs(lightDir), 1.0);
+}
+
+)";
+
+// vertex shader que transforma as posições dos vértices usando uma matriz de transformação (mvp) 
+// e passa as cores para o pixel shader.
 
 const char* psCode =
 "struct PSInput { float4 pos : SV_POSITION; float3 col : COLOR; };"
 "float4 main(PSInput input) : SV_TARGET {"
 "  return float4(input.col, 1.0);"
 "}";
-
-//includes
+// pixel shader que recebe as cores interpoladas dos vértices e as retorna como cor final do pixel.
 
 using namespace Microsoft::WRL;
 
 ComPtr<ID3D12Device> device;
 ComPtr<ID3D12Resource> vertexBuffer;
 D3D12_VERTEX_BUFFER_VIEW vertexBufferView;
+// variáveis globais para o dispositivo DirectX
+
 
 struct TransformData {
     float m[16];
 };
+// estrutura para armazenar a matriz de transformação (mvp) que será enviada para o shader.
 
 float posX = 0.0f;
 float posY = 0.0f;
 float rotation = 0.0f;
-struct Vertex {
+struct Vertex
+{
     float x, y, z;
-    float r, g, b;
+    float nx, ny, nz; // ← NOVO (normal)
 };
+
+struct LightData
+{
+    float lightDir[3];
+    float padding; // alinhamento (IMPORTANTE no DX12)
+};
+
+
 
 void CreateVertexBuffer()
 {
     Vertex quad[] = {
+        // posição              // normal
+
         // Triângulo 1
-        { -0.5f,  0.5f, 0.0f, 1,0,0 },
-        {  0.5f,  0.5f, 0.0f, 0,1,0 },
-        { -0.5f, -0.5f, 0.0f, 0,0,1 },
+        { -0.5f,  0.5f, 0.0f,   0,0,-1 },
+        {  0.5f,  0.5f, 0.0f,   0,0,-1 },
+        { -0.5f, -0.5f, 0.0f,   0,0,-1 },
 
         // Triângulo 2
-        {  0.5f,  0.5f, 0.0f, 0,1,0 },
-        {  0.5f, -0.5f, 0.0f, 1,1,0 },
-        { -0.5f, -0.5f, 0.0f, 1,0,1 }
+        {  0.5f,  0.5f, 0.0f,   0,0,-1 },
+        {  0.5f, -0.5f, 0.0f,   0,0,-1 },
+        { -0.5f, -0.5f, 0.0f,   0,0,-1 }
     };
 
+    D3D12_INPUT_ELEMENT_DESC inputLayout[] = {
+        { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0,
+          D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+
+        { "NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12,
+          D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 }
+    };
+
+	// define os vértices de um quadrado usando dois triângulos, cada vértice tem uma posição e uma cor.
+
+    //alocar memória na GPU e dizer como ela deve se comportar
     const UINT bufferSize = sizeof(quad);
 
     D3D12_HEAP_PROPERTIES heapProps = {};
@@ -85,6 +136,7 @@ void CreateVertexBuffer()
         IID_PPV_ARGS(&vertexBuffer)
     );
 
+
     void* pData;
     vertexBuffer->Map(0, nullptr, &pData);
     memcpy(pData, quad, bufferSize);
@@ -106,7 +158,7 @@ void CreateConstantBuffer()
 
     D3D12_RESOURCE_DESC desc = {};
     desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-    desc.Width = 256; // alinhamento obrigatório
+    desc.Width = 256; 
     desc.Height = 1;
     desc.DepthOrArraySize = 1;
     desc.MipLevels = 1;
@@ -234,13 +286,13 @@ ComPtr<ID3D12RootSignature> rootSignature;
 
 void CreateRootSignature()
 {
-    // 🔥 parâmetro: Constant Buffer (b0)
+    
     D3D12_ROOT_PARAMETER param = {};
     param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
     param.Descriptor.ShaderRegister = 0;
-    param.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+    param.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 
-    // 🔥 descrição da root signature
+   
     D3D12_ROOT_SIGNATURE_DESC desc = {};
     desc.NumParameters = 1;
     desc.pParameters = &param;
@@ -267,7 +319,7 @@ D3D12_INPUT_ELEMENT_DESC inputLayout[] = {
     { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0,
       D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
 
-    { "COLOR", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12,
+    { "NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12,
       D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 }
 };
 
@@ -275,13 +327,25 @@ void CreatePipeline()
 {
     CreateRootSignature();
 
-    ComPtr<ID3DBlob> vsBlob, psBlob;
+    ComPtr<ID3DBlob> vsBlob, psBlob, errorBlob;
 
-    D3DCompile(vsCode, strlen(vsCode), nullptr, nullptr, nullptr,
-        "main", "vs_5_0", 0, 0, &vsBlob, nullptr);
+    HRESULT hr = D3DCompile(shaderCode, strlen(shaderCode), nullptr, nullptr, nullptr,
+        "VSMain", "vs_5_0", 0, 0, &vsBlob, &errorBlob);
 
-    D3DCompile(psCode, strlen(psCode), nullptr, nullptr, nullptr,
-        "main", "ps_5_0", 0, 0, &psBlob, nullptr);
+    if (FAILED(hr))
+    {
+        MessageBoxA(0, (char*)errorBlob->GetBufferPointer(), "VS ERROR", 0);
+        return; // ← IMPORTANTE
+    }
+
+    hr = D3DCompile(shaderCode, strlen(shaderCode), nullptr, nullptr, nullptr,
+        "PSMain", "ps_5_0", 0, 0, &psBlob, &errorBlob);
+
+    if (FAILED(hr))
+    {
+        MessageBoxA(0, (char*)errorBlob->GetBufferPointer(), "PS ERROR", 0);
+        return;
+    }
 
     D3D12_GRAPHICS_PIPELINE_STATE_DESC psoDesc = {};
     psoDesc.InputLayout = { inputLayout, _countof(inputLayout) };
@@ -317,21 +381,54 @@ void CreatePipeline()
 
 void Render()
 {
-    // 🔥 INPUT
-    if (GetAsyncKeyState(VK_LEFT) & 0x8000)  posX -= 0.01f;
-    if (GetAsyncKeyState(VK_RIGHT) & 0x8000) posX += 0.01f;
-    if (GetAsyncKeyState(VK_UP) & 0x8000)    posY += 0.01f;
-    if (GetAsyncKeyState(VK_DOWN) & 0x8000)  posY -= 0.01f;
 
-    if (GetAsyncKeyState('A') & 0x8000) rotation -= 0.02f;
-    if (GetAsyncKeyState('D') & 0x8000) rotation += 0.02f;
+    
+    static float lightDir[3] = { 0.0f, 0.0f, 1.0f };
+
+    // INPUT PRIMEIRO
+    if (GetAsyncKeyState('J') & 0x8000) lightDir[0] -= 0.2f;
+    if (GetAsyncKeyState('L') & 0x8000) lightDir[0] += 0.2f;
+
+    if (GetAsyncKeyState('I') & 0x8000) lightDir[1] += 0.2f;
+    if (GetAsyncKeyState('K') & 0x8000) lightDir[1] -= 0.2f;
+
+    if (GetAsyncKeyState('U') & 0x8000) lightDir[2] += 0.2f;
+    if (GetAsyncKeyState('O') & 0x8000) lightDir[2] -= 0.2f;
+
+
+
+    // NORMALIZA
+    float len = sqrt(
+        lightDir[0] * lightDir[0] +
+        lightDir[1] * lightDir[1] +
+        lightDir[2] * lightDir[2]
+    );
+
+    if (len > 0.0001f)
+    {
+        lightDir[0] /= len;
+        lightDir[1] /= len;
+        lightDir[2] /= len;
+    }
+
+    // AGORA cria struct
+    LightData light = {};
+    light.lightDir[0] = lightDir[0];
+    light.lightDir[1] = lightDir[1];
+    light.lightDir[2] = lightDir[2];
+
+    // AGORA envia
+    memcpy(cbvDataBegin, &light, sizeof(light));
+
+    
+
 
     commandAllocator->Reset();
     commandList->Reset(commandAllocator.Get(), nullptr);
 
     UINT frameIndex = swapChain->GetCurrentBackBufferIndex();
 
-    // 🔥 TRANSITION → RENDER TARGET
+   
     D3D12_RESOURCE_BARRIER barrier = {};
     barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     barrier.Transition.pResource = renderTargets[frameIndex].Get();
@@ -346,30 +443,20 @@ void Render()
 
     float clearColor[] = { 0.2f, 0.8f, 0.2f, 1.0f };
 
-    // # MATRIZ
-    float cosR = std::cos(rotation);
-    float sinR = std::sin(rotation);
+   
 
-    TransformData transform = {
-        cosR, -sinR, 0, 0,
-        sinR,  cosR, 0, 0,
-        0,     0,    1, 0,
-        posX,  posY, 0, 1
-    };
-
-    memcpy(cbvDataBegin, &transform, sizeof(transform));
-
+    
     commandList->OMSetRenderTargets(1, &handle, FALSE, nullptr);
     commandList->ClearRenderTargetView(handle, clearColor, 0, nullptr);
 
-    // 🔥 VIEWPORT + SCISSOR
+    
     D3D12_VIEWPORT viewport = { 0, 0, 800, 600, 0.0f, 1.0f };
     D3D12_RECT scissorRect = { 0, 0, 800, 600 };
 
     commandList->RSSetViewports(1, &viewport);
     commandList->RSSetScissorRects(1, &scissorRect);
 
-    // 🔥 PIPELINE
+    //  PIPELINE
     commandList->SetPipelineState(pipelineState.Get());
     commandList->SetGraphicsRootSignature(rootSignature.Get());
 
@@ -381,10 +468,10 @@ void Render()
     commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     commandList->IASetVertexBuffers(0, 1, &vertexBufferView);
 
-    // 🔥 DRAW
+    //  DRAW
     commandList->DrawInstanced(6, 1, 0, 0);
 
-    // 🔥 TRANSITION → PRESENT
+    //  TRANSITION > PRESENT
     barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
     barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
 
@@ -415,7 +502,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow)
 {
 
-
+    //Janela
 
     const wchar_t CLASS_NAME[] = L"MinhaJanela";
 
